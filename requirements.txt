@@ -1,0 +1,7 @@
+# Runtime dependencies
+PySide6==6.12.1        # desktop GUI (Qt Widgets)
+matplotlib==3.11.2     # algorithm comparison chart in the GUI (pulls in numpy)
+
+# Development / validation dependencies
+networkx==3.7          # independent graph checks and Dijkstra reference in tests
+pytest==9.2.0          # automated test runner

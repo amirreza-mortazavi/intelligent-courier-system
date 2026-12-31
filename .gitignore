@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# Editors and tools
+.idea/
+.vscode/
+.freebuff/
+
+# OS and local files
+.DS_Store
+Thumbs.db
+*.log
+
+# Local environment files (never commit secrets)
+.env
+.env.*
