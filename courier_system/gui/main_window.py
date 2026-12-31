@@ -1,4 +1,19 @@
-"""Main desktop window of the Intelligent Urban Courier Delivery System."""
+"""Main desktop window of the Intelligent Urban Courier Delivery System.
+
+The window is a thin presentation layer over :class:`SimulationEngine`:
+
+* the city map (``CityMapView``) fills the centre and is drawn over the
+  reference city map image,
+* a control card drives the simulation (start, pause, resume, reset, speed,
+  optimizer, clock jump and quick traffic-period jumps),
+* tabs show courier status, orders (creation + management), the Algorithm Lab
+  and statistics,
+* an event log and a status bar complete the window.
+
+No routing, assignment or movement logic lives here: every value is read from
+the engine or from the pure display helpers in
+:mod:`courier_system.gui.reference_map`.
+"""
 
 from __future__ import annotations
 
@@ -41,10 +56,11 @@ from ..simulation_engine import SimulationEngine
 from ..traffic_manager import format_clock, format_duration, format_timestamp
 from .algorithm_lab import AlgorithmLabWidget
 from .map_view import CityMapView
+from .reference_map import courier_activity, route_stop_summary
 from .theme import APP_STYLESHEET, LOG_KIND_COLORS, build_light_palette, repolish
 
-HINT_TEXT = ("Click a street, vertex or courier for details · Wheel: zoom · "
-             "Drag: pan · Double-click map: reset view")
+HINT_TEXT = ("Click a courier, road, vertex or order for details · "
+             "Wheel: zoom · Drag: pan · Double-click: reset view")
 
 SPEED_OPTIONS: tuple[tuple[str, float], ...] = (
     ("1 min/s", 1.0),
@@ -60,6 +76,12 @@ PERIOD_BADGE_TEXT = {
     Period.AFTERNOON: "AFTERNOON · 11:00–18:00",
     Period.NIGHT: "NIGHT · 18:00–07:00",
 }
+
+QUICK_PERIODS: tuple[tuple[Period, str, int], ...] = (
+    (Period.MORNING, "Morning 07:00", 7),
+    (Period.AFTERNOON, "Afternoon 11:00", 11),
+    (Period.NIGHT, "Night 18:00", 18),
+)
 
 _ORDER_ROW_COLORS = {
     OrderStatus.WAITING: QColor("#fff7ed"),
@@ -102,8 +124,8 @@ class MainWindow(QMainWindow):
         self._last_dashboard = 0.0
 
         self.setWindowTitle("Intelligent Urban Courier Delivery System")
-        self.resize(1420, 890)
-        self.setMinimumSize(1180, 740)
+        self.resize(1280, 720)
+        self.setMinimumSize(1024, 640)
 
         self._build_ui()
         self._connect_signals()
@@ -144,19 +166,35 @@ class MainWindow(QMainWindow):
 
         root_layout.addWidget(self._build_header())
 
+        content = QWidget()
+        content.setObjectName("content")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(12, 10, 12, 10)
+        content_layout.setSpacing(0)
+
+        self.work_splitter = QSplitter(Qt.Vertical)
+        self.work_splitter.setHandleWidth(8)
+        self.work_splitter.setChildrenCollapsible(False)
+
         self.body_splitter = QSplitter(Qt.Horizontal)
         self.body_splitter.setObjectName("body")
-        self.body_splitter.setHandleWidth(3)
+        self.body_splitter.setHandleWidth(8)
         self.body_splitter.setChildrenCollapsible(False)
-
         self.body_splitter.addWidget(self._build_map_panel())
         self.body_splitter.addWidget(self._build_side_panel())
         self.body_splitter.setStretchFactor(0, 1)
         self.body_splitter.setStretchFactor(1, 0)
-        self.body_splitter.setSizes([890, 500])
-        root_layout.addWidget(self.body_splitter, 1)
+        self.body_splitter.setSizes([820, 440])
+        self.body_splitter.setMinimumHeight(360)
 
-        root_layout.addWidget(self._build_log_panel())
+        self.work_splitter.addWidget(self.body_splitter)
+        self.work_splitter.addWidget(self._build_log_panel())
+        self.work_splitter.setStretchFactor(0, 1)
+        self.work_splitter.setStretchFactor(1, 0)
+        self.work_splitter.setSizes([820, 112])
+
+        content_layout.addWidget(self.work_splitter, 1)
+        root_layout.addWidget(content, 1)
 
         status = self.statusBar()
         status.setSizeGripEnabled(False)
@@ -170,18 +208,23 @@ class MainWindow(QMainWindow):
     def _build_header(self) -> QFrame:
         header = QFrame()
         header.setObjectName("appHeader")
-        header.setFixedHeight(68)
+        header.setFixedHeight(66)
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(18, 8, 18, 8)
+        layout.setContentsMargins(20, 8, 20, 8)
         layout.setSpacing(12)
+
+        logo = QLabel("IU")
+        logo.setObjectName("appLogo")
+        logo.setFixedSize(38, 38)
+        logo.setAlignment(Qt.AlignCenter)
+        layout.addWidget(logo)
 
         titles = QVBoxLayout()
         titles.setSpacing(1)
         title = QLabel("Intelligent Urban Courier Delivery System")
         title.setObjectName("appTitle")
         subtitle = QLabel(
-            "AI simulation · intelligent agents · A* pathfinding · "
-            "pickup-and-delivery optimisation · dynamic traffic")
+            "AI dispatch · A* routing · exact pickup-and-delivery planning · live traffic")
         subtitle.setObjectName("appSubtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -204,9 +247,10 @@ class MainWindow(QMainWindow):
 
     # -- map panel ------------------------------------------------------
     def _build_map_panel(self) -> QWidget:
-        panel = QWidget()
+        panel = QFrame()
+        panel.setObjectName("mapCard")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(1, 1, 1, 1)
         layout.setSpacing(0)
 
         self.map_view = CityMapView(self.engine)
@@ -214,21 +258,33 @@ class MainWindow(QMainWindow):
 
         footer = QFrame()
         footer.setObjectName("mapFooter")
-        footer.setFixedHeight(34)
+        footer.setFixedHeight(38)
         fl = QHBoxLayout(footer)
         fl.setContentsMargins(12, 3, 12, 3)
         fl.setSpacing(10)
         self.info_label = QLabel(HINT_TEXT)
         self.info_label.setObjectName("infoLabel")
+        self.info_label.setToolTip(HINT_TEXT)
+        self.info_label.setMinimumWidth(80)
         self.info_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         fl.addWidget(self.info_label, 1)
 
-        self.traffic_chk = QCheckBox("Traffic colours")
+        self.traffic_chk = QCheckBox("Traffic")
         self.traffic_chk.setChecked(True)
-        self.markers_chk = QCheckBox("Order markers")
+        self.traffic_chk.setToolTip("Colour roads by the traffic coefficient of the active period")
+        self.labels_chk = QCheckBox("Street labels")
+        self.labels_chk.setChecked(True)
+        self.labels_chk.setToolTip("Show street ID, direction symbol, length and traffic dot on roads")
+        self.markers_chk = QCheckBox("Orders")
         self.markers_chk.setChecked(True)
+        self.markers_chk.setToolTip("Show pickup and delivery markers of orders")
+        self.routes_chk = QCheckBox("Routes")
+        self.routes_chk.setChecked(True)
+        self.routes_chk.setToolTip("Show planned and active courier routes")
         fl.addWidget(self.traffic_chk)
+        fl.addWidget(self.labels_chk)
         fl.addWidget(self.markers_chk)
+        fl.addWidget(self.routes_chk)
         layout.addWidget(footer)
         return panel
 
@@ -236,22 +292,22 @@ class MainWindow(QMainWindow):
     def _build_side_panel(self) -> QWidget:
         side = QWidget()
         side.setObjectName("sidePanel")
-        side.setMinimumWidth(445)
-        side.setMaximumWidth(505)
+        side.setMinimumWidth(430)
+        side.setMaximumWidth(520)
         layout = QVBoxLayout(side)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(9)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         layout.addWidget(self._build_controls_card())
 
         self.tabs = QTabWidget()
         self.tabs.setObjectName("sideTabs")
         self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self._wrap_scroll(self._build_couriers_tab()), "Couriers")
         self.tabs.addTab(self._build_orders_tab(), "Orders")
-        self.tabs.addTab(self._build_couriers_tab(), "Couriers")
-        self.tabs.addTab(self._wrap_scroll(self._build_stats_tab()), "Statistics")
         self.algorithm_lab = AlgorithmLabWidget(self.engine)
         self.tabs.addTab(self._wrap_scroll(self.algorithm_lab), "Algorithms")
+        self.tabs.addTab(self._wrap_scroll(self._build_stats_tab()), "Statistics")
         layout.addWidget(self.tabs, 1)
         return side
 
@@ -259,8 +315,8 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("card")
         v = QVBoxLayout(card)
-        v.setContentsMargins(12, 9, 12, 11)
-        v.setSpacing(7)
+        v.setContentsMargins(12, 10, 12, 11)
+        v.setSpacing(8)
         v.addWidget(self._section_title("SIMULATION CONTROL"))
 
         row1 = QHBoxLayout()
@@ -278,7 +334,7 @@ class MainWindow(QMainWindow):
         self.reset_btn.setToolTip("Restore the initial state (orders, couriers, clock, statistics)")
         for btn in (self.start_btn, self.pause_btn, self.resume_btn, self.reset_btn):
             btn.setCursor(Qt.PointingHandCursor)
-            row1.addWidget(btn)
+            row1.addWidget(btn, 1)
         v.addLayout(row1)
 
         row2 = QHBoxLayout()
@@ -305,7 +361,8 @@ class MainWindow(QMainWindow):
         row3 = QHBoxLayout()
         row3.setSpacing(6)
         jump_label = QLabel("Jump to")
-        jump_label.setToolTip("Advance the simulation to this clock time (next occurrence); works while paused too")
+        jump_label.setToolTip("Advance the simulation to this clock time (next occurrence); "
+                              "works while paused too")
         row3.addWidget(jump_label)
         self.jump_time = QTimeEdit(QTime(12, 0))
         self.jump_time.setDisplayFormat("HH:mm")
@@ -321,6 +378,24 @@ class MainWindow(QMainWindow):
         self.reset_view_btn.setCursor(Qt.PointingHandCursor)
         row3.addWidget(self.reset_view_btn)
         v.addLayout(row3)
+
+        row4 = QHBoxLayout()
+        row4.setSpacing(6)
+        traffic_label = QLabel("Traffic")
+        traffic_label.setToolTip("Advance the clock to the start of a traffic period")
+        row4.addWidget(traffic_label)
+        self._period_buttons: dict[Period, QPushButton] = {}
+        for period, text, _hour in QUICK_PERIODS:
+            btn = QPushButton(text)
+            btn.setObjectName("periodButton")
+            btn.setProperty("active", "false")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip(f"Advance the clock to the start of the {period.value} period")
+            btn.clicked.connect(
+                lambda checked=False, p=period: self._on_quick_period(p))
+            self._period_buttons[period] = btn
+            row4.addWidget(btn, 1)
+        v.addLayout(row4)
         return card
 
     def _fill_vertex_combo(self, combo: QComboBox) -> None:
@@ -333,14 +408,14 @@ class MainWindow(QMainWindow):
     def _build_orders_tab(self) -> QWidget:
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(4, 8, 4, 4)
+        layout.setContentsMargins(2, 6, 2, 6)
         layout.setSpacing(8)
 
         card = QFrame()
         card.setObjectName("card")
         v = QVBoxLayout(card)
-        v.setContentsMargins(12, 9, 12, 11)
-        v.setSpacing(6)
+        v.setContentsMargins(12, 10, 12, 11)
+        v.setSpacing(7)
         v.addWidget(self._section_title("NEW ORDER"))
 
         self.pickup_combo = QComboBox()
@@ -392,7 +467,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(card)
 
         self.orders_count_label = QLabel("Waiting 0 · Active 0 · Delivered 0")
-        self.orders_count_label.setProperty("role", "muted")
+        self.orders_count_label.setProperty("role", "cardText")
+        self.orders_count_label.setTextFormat(Qt.RichText)
         layout.addWidget(self.orders_count_label)
 
         self.orders_table = QTableWidget(0, len(_ORDER_COLUMNS))
@@ -410,7 +486,8 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setMinimumSectionSize(36)
         header.setDefaultAlignment(Qt.AlignCenter)
-        self.orders_table.setToolTip("Select an order to highlight its pickup/delivery markers on the map")
+        self.orders_table.setToolTip(
+            "Select an order to highlight its pickup/delivery markers on the map")
         layout.addWidget(self.orders_table, 1)
         return content
 
@@ -418,10 +495,10 @@ class MainWindow(QMainWindow):
     def _build_couriers_tab(self) -> QWidget:
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(4, 8, 4, 8)
-        layout.setSpacing(8)
-        hint = QLabel("Three couriers, capacity 3 active orders each. Click a courier (on the map "
-                      "or below) to highlight its planned route.")
+        layout.setContentsMargins(2, 6, 2, 8)
+        layout.setSpacing(9)
+        hint = QLabel("Click a courier on the map or press a card button to highlight its route. "
+                      "The badge shows active orders / capacity; pips show free slots.")
         hint.setProperty("role", "muted")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -431,45 +508,56 @@ class MainWindow(QMainWindow):
             card = QFrame()
             card.setObjectName("courierCard")
             card.setProperty("selected", "false")
-            h = QHBoxLayout(card)
-            h.setContentsMargins(0, 0, 10, 0)
-            h.setSpacing(10)
+            v = QVBoxLayout(card)
+            v.setContentsMargins(12, 10, 12, 10)
+            v.setSpacing(7)
 
-            bar = QFrame()
-            bar.setFixedWidth(6)
-            bar.setStyleSheet(
-                f"background: {courier.color}; border-top-left-radius: 10px; "
-                "border-bottom-left-radius: 10px; border: none;")
-            h.addWidget(bar)
-
-            v = QVBoxLayout()
-            v.setContentsMargins(0, 8, 0, 8)
-            v.setSpacing(3)
             top = QHBoxLayout()
-            top.setSpacing(6)
+            top.setSpacing(9)
+            avatar = QLabel(courier.courier_id)
+            avatar.setObjectName("courierAvatar")
+            avatar.setFixedSize(34, 34)
+            avatar.setAlignment(Qt.AlignCenter)
+            avatar.setStyleSheet(
+                f"background: {courier.color}; color: #ffffff; "
+                "border-radius: 17px; font-size: 12px; font-weight: 800;")
+            top.addWidget(avatar)
+
+            titles = QVBoxLayout()
+            titles.setSpacing(1)
             name = QLabel(courier.name)
             name.setProperty("role", "cardTitle")
-            badge = QLabel("Idle")
-            badge.setProperty("role", "badge")
-            badge.setProperty("state", "idle")
-            top.addWidget(name)
-            top.addStretch(1)
-            top.addWidget(badge)
-            v.addLayout(top)
-
             loc = QLabel("Location: —")
             loc.setProperty("role", "cardText")
             loc.setWordWrap(True)
-            v.addWidget(loc)
+            titles.addWidget(name)
+            titles.addWidget(loc)
+            top.addLayout(titles, 1)
+
+            badge = QLabel("Idle")
+            badge.setProperty("role", "badge")
+            badge.setProperty("state", "idle")
+            top.addWidget(badge, 0, Qt.AlignTop)
+            v.addLayout(top)
+
+            cap_row = QHBoxLayout()
+            cap_row.setSpacing(8)
+            pips = QLabel("")
+            pips.setTextFormat(Qt.RichText)
+            cap_row.addWidget(pips)
             cap = QLabel("Orders: 0/3")
             cap.setProperty("role", "cardText")
-            v.addWidget(cap)
+            cap_row.addWidget(cap)
+            cap_row.addStretch(1)
+            v.addLayout(cap_row)
+
             stats = QLabel("Completed: 0")
-            stats.setProperty("role", "cardText")
+            stats.setProperty("role", "muted")
             stats.setWordWrap(True)
             v.addWidget(stats)
+
             route = QLabel("Route: no remaining stops")
-            route.setProperty("role", "muted")
+            route.setProperty("role", "routeText")
             route.setWordWrap(True)
             v.addWidget(route)
 
@@ -483,11 +571,10 @@ class MainWindow(QMainWindow):
             btn_row.addWidget(btn)
             v.addLayout(btn_row)
 
-            h.addLayout(v, 1)
             layout.addWidget(card)
             self._courier_widgets[courier.courier_id] = {
-                "card": card, "badge": badge, "location": loc,
-                "capacity": cap, "stats": stats, "route": route, "button": btn,
+                "card": card, "avatar": avatar, "badge": badge, "location": loc,
+                "pips": pips, "capacity": cap, "stats": stats, "route": route, "button": btn,
             }
         layout.addStretch(1)
         return content
@@ -496,7 +583,7 @@ class MainWindow(QMainWindow):
     def _build_stats_tab(self) -> QWidget:
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(4, 8, 4, 8)
+        layout.setContentsMargins(2, 6, 2, 8)
         layout.setSpacing(8)
 
         captions = (
@@ -515,7 +602,7 @@ class MainWindow(QMainWindow):
         for index, (key, caption) in enumerate(captions):
             frame = QFrame()
             frame.setObjectName("statCard")
-            frame.setMinimumHeight(54)
+            frame.setMinimumHeight(56)
             v = QVBoxLayout(frame)
             v.setContentsMargins(10, 5, 10, 6)
             v.setSpacing(0)
@@ -549,7 +636,7 @@ class MainWindow(QMainWindow):
         algo_card = QFrame()
         algo_card.setObjectName("card")
         av = QVBoxLayout(algo_card)
-        av.setContentsMargins(12, 9, 12, 11)
+        av.setContentsMargins(12, 10, 12, 11)
         av.setSpacing(4)
         av.addWidget(self._section_title("ALGORITHM PERFORMANCE"))
         self.algo_label = QLabel("—")
@@ -564,20 +651,25 @@ class MainWindow(QMainWindow):
     # -- event log ------------------------------------------------------
     def _build_log_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setFixedHeight(116)
+        panel.setObjectName("logCard")
+        panel.setMinimumHeight(92)
+        panel.setMaximumHeight(240)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        header = QFrame()
-        header.setObjectName("logHeader")
-        header.setFixedHeight(22)
+        header = QWidget()
+        header.setStyleSheet("background: transparent;")
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(14, 0, 14, 0)
+        hl.setContentsMargins(14, 7, 14, 2)
+        hl.setSpacing(8)
         title = QLabel("EVENT LOG")
         title.setObjectName("logTitle")
         hl.addWidget(title)
         hl.addStretch(1)
+        hint = QLabel("simulation time · newest at bottom")
+        hint.setObjectName("logHint")
+        hl.addWidget(hint)
         layout.addWidget(header)
 
         self.log_view = QPlainTextEdit()
@@ -586,6 +678,10 @@ class MainWindow(QMainWindow):
         self.log_view.setMaximumBlockCount(400)
         layout.addWidget(self.log_view, 1)
         return panel
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._apply_info_elide)
 
     # ==================================================================
     # Signals
@@ -607,12 +703,15 @@ class MainWindow(QMainWindow):
         self.auto_spin.valueChanged.connect(self._on_auto_interval_changed)
 
         self.traffic_chk.toggled.connect(self._on_traffic_toggled)
+        self.labels_chk.toggled.connect(self._on_labels_toggled)
         self.markers_chk.toggled.connect(self._on_markers_toggled)
+        self.routes_chk.toggled.connect(self._on_routes_toggled)
         self.orders_table.itemSelectionChanged.connect(self._on_order_selection_changed)
 
         self.map_view.streetSelected.connect(self._on_street_selected)
         self.map_view.courierSelected.connect(self._on_courier_selected)
         self.map_view.vertexSelected.connect(self._on_vertex_selected)
+        self.map_view.orderSelected.connect(self._on_map_order_selected)
         self.map_view.hoverInfo.connect(self._on_hover_info)
 
     # ==================================================================
@@ -643,9 +742,10 @@ class MainWindow(QMainWindow):
         self._selected_vertex_id = None
         with QSignalBlocker(self.auto_chk):
             self.auto_chk.setChecked(False)
-        self.map_view.selected_order_id = None
-        self.map_view.selected_courier_id = None
-        self.map_view.selected_street_id = None
+        self.orders_table.blockSignals(True)
+        self.orders_table.clearSelection()
+        self.orders_table.blockSignals(False)
+        self._apply_map_selection()
         self._drain_events()
         self._refresh_dashboard()
         self.map_view.update()
@@ -663,22 +763,30 @@ class MainWindow(QMainWindow):
             self._drain_events()
             self._refresh_dashboard()
 
-    def _on_jump(self) -> None:
-        qt = self.jump_time.time()
+    def _advance_clock_to(self, hour: int, minute: int) -> float:
         try:
-            delta = self.engine.advance_to_clock(qt.hour(), qt.minute())
+            delta = self.engine.advance_to_clock(hour, minute)
         except (ValueError, OrderError) as exc:  # pragma: no cover - defensive
             QMessageBox.warning(self, "Cannot jump", str(exc))
-            return
+            return 0.0
         self._drain_events()
         if delta <= 0:
             self.statusBar().showMessage(
-                f"The clock already shows {qt.toString('HH:mm')}.", 3000)
+                f"The clock already shows {hour:02d}:{minute:02d}.", 3000)
         else:
             self.statusBar().showMessage(
                 f"Advanced {delta:.0f} simulation minutes to {self.clock_label_text()}.", 4000)
         self._refresh_dashboard()
         self.map_view.update()
+        return delta
+
+    def _on_jump(self) -> None:
+        qt = self.jump_time.time()
+        self._advance_clock_to(qt.hour(), qt.minute())
+
+    def _on_quick_period(self, period: Period) -> None:
+        hour = {Period.MORNING: 7, Period.AFTERNOON: 11, Period.NIGHT: 18}[period]
+        self._advance_clock_to(hour, 0)
 
     # ==================================================================
     # Order handlers
@@ -724,8 +832,16 @@ class MainWindow(QMainWindow):
         self.map_view.show_traffic_colors = checked
         self.map_view.update()
 
+    def _on_labels_toggled(self, checked: bool) -> None:
+        self.map_view.show_street_labels = checked
+        self.map_view.update()
+
     def _on_markers_toggled(self, checked: bool) -> None:
         self.map_view.show_order_markers = checked
+        self.map_view.update()
+
+    def _on_routes_toggled(self, checked: bool) -> None:
+        self.map_view.show_routes = checked
         self.map_view.update()
 
     def _apply_map_selection(self) -> None:
@@ -761,6 +877,24 @@ class MainWindow(QMainWindow):
             self._selected_courier_id = None
         self._selection_changed()
 
+    def _on_map_order_selected(self, order_id: str) -> None:
+        self._selected_order_id = order_id or None
+        if self._selected_order_id is not None:
+            self._selected_courier_id = None
+            self._selected_street_id = None
+            self._selected_vertex_id = None
+        table = self.orders_table
+        table.blockSignals(True)
+        table.clearSelection()
+        if self._selected_order_id is not None:
+            for row in range(table.rowCount()):
+                item = table.item(row, 0)
+                if item is not None and item.text() == self._selected_order_id:
+                    table.selectRow(row)
+                    break
+        table.blockSignals(False)
+        self._selection_changed()
+
     def _on_card_highlight(self, courier_id: str) -> None:
         if self._selected_courier_id == courier_id:
             self._selected_courier_id = None
@@ -768,6 +902,10 @@ class MainWindow(QMainWindow):
             self._selected_courier_id = courier_id
             self._selected_street_id = None
             self._selected_vertex_id = None
+            self._selected_order_id = None
+            self.orders_table.blockSignals(True)
+            self.orders_table.clearSelection()
+            self.orders_table.blockSignals(False)
         self._selection_changed()
 
     def _on_order_selection_changed(self) -> None:
@@ -777,7 +915,14 @@ class MainWindow(QMainWindow):
             self._selected_order_id = item.text() if item is not None else None
         else:
             self._selected_order_id = None
-        self.map_view.selected_order_id = self._selected_order_id
+        if self._selected_order_id is not None:
+            self._selected_courier_id = None
+            self._selected_street_id = None
+            self._selected_vertex_id = None
+            self._apply_map_selection()
+            self._refresh_dashboard()
+        else:
+            self.map_view.selected_order_id = None
         self.map_view.update()
 
     def _on_hover_info(self, text: str) -> None:
@@ -834,6 +979,13 @@ class MainWindow(QMainWindow):
             self.period_badge.setProperty("period", period_key)
             repolish(self.period_badge)
 
+        # Quick traffic-period buttons
+        for period, button in self._period_buttons.items():
+            flag = "true" if engine.period is period else "false"
+            if button.property("active") != flag:
+                button.setProperty("active", flag)
+                repolish(button)
+
         # Control states
         self.start_btn.setEnabled(not engine.running and not engine.paused)
         self.pause_btn.setEnabled(engine.running)
@@ -866,23 +1018,30 @@ class MainWindow(QMainWindow):
                 f"night {c[Period.NIGHT]:.2f} — Travel time now ({period.value}): "
                 f"{street.travel_time(period):.2f} min")
 
+    def _apply_info_elide(self) -> None:
+        """Show the footer text elided to the available width; tooltip holds it all."""
+        full = getattr(self, "_info_text_full", HINT_TEXT)
+        available = max(30, self.info_label.width() - 4)
+        elided = self.info_label.fontMetrics().elidedText(full, Qt.ElideRight, available)
+        _set_label(self.info_label, elided)
+
     def _update_info_label(self) -> None:
         engine = self.engine
         if self._selected_street_id:
             text = self._street_info_text(self._selected_street_id)
         elif self._selected_courier_id:
             courier = engine.courier_manager.get(self._selected_courier_id)
-            state = "En route" if courier.is_moving else "Idle"
-            route = " → ".join(s.label for s in courier.route) or "no remaining stops"
-            text = (f"{courier.name} — {state} — orders {len(courier.active_orders)}/{courier.capacity}"
-                    f" — route: {route}")
+            label, _ = courier_activity(courier, engine.orders.orders)
+            text = (f"{courier.name} — {label} — orders {len(courier.active_orders)}"
+                    f"/{courier.capacity} — route: {route_stop_summary(courier)}")
         elif self._selected_vertex_id:
             vertex = self.graph.vertex(self._selected_vertex_id)
             out_count = len(self.graph.out_edges(vertex.id))
             text = f"{vertex.label} — {vertex.district} — {out_count} outgoing streets"
         else:
             text = HINT_TEXT
-        _set_label(self.info_label, text)
+        self._info_text_full = text
+        self._apply_info_elide()
         self.info_label.setToolTip(text)
 
     def _refresh_orders_table(self) -> None:
@@ -943,46 +1102,48 @@ class MainWindow(QMainWindow):
 
         om = self.engine.orders
         _set_label(self.orders_count_label,
-                   f"Waiting {om.waiting_count} · Active {om.active_count} · Delivered {om.completed_count}")
+                   f'<span style="color:#b45309;">Waiting {om.waiting_count}</span>'
+                   f' &nbsp;·&nbsp; <span style="color:#1d4ed8;">Active {om.active_count}</span>'
+                   f' &nbsp;·&nbsp; <span style="color:#047857;">Delivered {om.completed_count}</span>')
 
     def _refresh_courier_cards(self) -> None:
         engine = self.engine
         elapsed = engine.elapsed_min
         for courier in engine.couriers:
             widgets = self._courier_widgets[courier.courier_id]
-            moving = courier.is_moving
-            _set_badge(widgets["badge"], "En route" if moving else "Idle",
-                       "moving" if moving else "idle")
+            label, state = courier_activity(courier, engine.orders.orders)
+            _set_badge(widgets["badge"], label, state)
 
-            if moving and courier.moving_from and courier.moving_to:
+            if courier.is_moving and courier.moving_from and courier.moving_to:
                 if courier.edge_street_id:
                     street = self.graph.street(courier.edge_street_id)
                     edge_name = street.name
                 else:
                     edge_name = "edge"
                 pct = int(round(courier.edge_progress * 100.0))
-                loc_text = (f"Location: on {edge_name} ({courier.moving_from} → "
+                loc_text = (f"On {edge_name} ({courier.moving_from} → "
                             f"{courier.moving_to}), {pct}%")
             else:
                 vertex = self.graph.vertex(courier.current_vertex)
-                loc_text = f"Location: {vertex.id} · {vertex.name}"
+                loc_text = f"{vertex.id} · {vertex.name}"
 
-            load = sum(
-                1 for oid in courier.active_orders
-                if oid in engine.orders.orders
-                and engine.orders.orders[oid].status is OrderStatus.PICKED_UP)
-            cap_text = (f"Orders: {len(courier.active_orders)}/{courier.capacity} active · "
-                        f"carrying {load} parcel(s) · {courier.remaining_capacity} slot(s) free")
+            active = len(courier.active_orders)
+            capacity = courier.capacity
+            filled = "●" * active
+            empty = "○" * max(0, capacity - active)
+            pips_html = (f'<span style="color:{courier.color}; font-size:15px;">{filled}</span>'
+                         f'<span style="color:#cbd5e1; font-size:15px;">{empty}</span>')
+            cap_text = f"{active}/{capacity} active · {courier.remaining_capacity} free"
+
             util = min(1.0, courier.busy_time_min / elapsed) if elapsed > 0.0 else 0.0
             stats_text = (f"Completed: {courier.completed_deliveries} · "
                           f"Distance: {courier.total_distance_km:.2f} km · "
                           f"Utilisation: {util * 100:.0f}%")
-            if courier.route:
-                route_text = "Route: " + " → ".join(s.label for s in courier.route)
-            else:
-                route_text = "Route: no remaining stops"
+            route_text = ("Route: " + route_stop_summary(courier) if courier.route
+                          else "Route: no remaining stops")
 
-            _set_label(widgets["location"], loc_text)
+            _set_label(widgets["location"], f"Location: {loc_text}")
+            _set_label(widgets["pips"], pips_html)
             _set_label(widgets["capacity"], cap_text)
             _set_label(widgets["stats"], stats_text)
             _set_label(widgets["route"], route_text)
@@ -1065,4 +1226,8 @@ def run() -> int:
     app.setFont(QFont("Segoe UI", 9))
     window = MainWindow()
     window.show()
+    # Some high-DPI displays apply the first size through the display scale.
+    # Re-applying the intended logical size after show keeps the default window
+    # at its designed 1280 x 720 layout.
+    window.resize(1280, 720)
     return app.exec()

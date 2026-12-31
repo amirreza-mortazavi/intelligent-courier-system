@@ -33,10 +33,8 @@ from PySide6.QtWidgets import (  # noqa: E402
 from ..statistics import benchmark_optimizer, benchmark_pathfinding  # noqa: E402
 from ..simulation_engine import SimulationEngine  # noqa: E402
 
-_PATH_COLUMNS = ["Algorithm", "Hops", "Cost (min)", "Distance (km)",
-                 "Explored", "Frontier", "Time (ms)"]
-_OPT_COLUMNS = ["Method", "Optimal", "Time (min)", "Distance (km)",
-                "Stops", "Time (ms)", "States"]
+_PATH_COLUMNS = ["Algorithm", "Hops", "Min", "km", "Seen", "Frontier", "ms"]
+_OPT_COLUMNS = ["Method", "Optimal", "Min", "km", "Stops", "ms", "States"]
 
 
 def _style_table(table: QTableWidget, content_columns: int = 0) -> None:
@@ -50,8 +48,10 @@ def _style_table(table: QTableWidget, content_columns: int = 0) -> None:
     header.setSectionResizeMode(QHeaderView.Stretch)
     for col in range(content_columns):
         header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
-    header.setMinimumSectionSize(26)
+    header.setMinimumSectionSize(24)
+    header.setDefaultAlignment(Qt.AlignCenter)
     table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
     table.setFixedHeight(table.rowCount() * 24 + 30)
 
 
@@ -115,15 +115,23 @@ class AlgorithmLabWidget(QWidget):
             self.to_combo.addItem(text, vertex.id)
         self.from_combo.setCurrentIndex(self.from_combo.findData("W11"))
         self.to_combo.setCurrentIndex(self.to_combo.findData("E10"))
+        for combo in (self.from_combo, self.to_combo):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(7)
+            combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         row.addWidget(self.from_combo, 1)
         row.addWidget(QLabel("To"))
         row.addWidget(self.to_combo, 1)
-        self.compare_btn = QPushButton("Compare")
+        pc.addLayout(row)
+
+        row_btn = QHBoxLayout()
+        row_btn.addStretch(1)
+        self.compare_btn = QPushButton("Compare BFS · UCS · A*")
         self.compare_btn.setObjectName("createButton")
         self.compare_btn.setCursor(Qt.PointingHandCursor)
         self.compare_btn.clicked.connect(self.run_pathfinding)
-        row.addWidget(self.compare_btn)
-        pc.addLayout(row)
+        row_btn.addWidget(self.compare_btn)
+        pc.addLayout(row_btn)
 
         self.path_table = QTableWidget(3, len(_PATH_COLUMNS))
         self.path_table.setHorizontalHeaderLabels(_PATH_COLUMNS)
@@ -177,7 +185,7 @@ class AlgorithmLabWidget(QWidget):
 
         self.opt_table = QTableWidget(2, len(_OPT_COLUMNS))
         self.opt_table.setHorizontalHeaderLabels(_OPT_COLUMNS)
-        _style_table(self.opt_table, 2)
+        _style_table(self.opt_table, 1)
         for r in range(2):
             for c in range(len(_OPT_COLUMNS)):
                 _set_cell(self.opt_table, r, c, "—")
@@ -297,7 +305,7 @@ class AlgorithmLabWidget(QWidget):
             ]
             for col, text in enumerate(values):
                 _set_cell(self.opt_table, row, col, text, tooltip=tips[col])
-        _style_table(self.opt_table, 2)
+        _style_table(self.opt_table, 1)
 
         exact, sa = plans[0], plans[1]
         gap = 0.0
